@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<title>Face Filter — Build Your Own</title>
+<style>
+  :root{
+    --bg:#08090b;
+    --panel:#15171b;
+    --panel-line:#26292f;
+    --ink:#f3f2ee;
+    --ink-dim:#9a9da3;
+    --hot:#ff3366;
+    --volt:#2fe6c6;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{
+    margin:0; padding:0; width:100%; height:100%;
+    background:var(--bg); color:var(--ink);
+    font-family: -apple-system, "Helvetica Neue", Arial, sans-serif;
+    overflow:hidden; overscroll-behavior:none;
+  }
+  .mono{ font-family:"SF Mono","Menlo","Consolas",monospace; letter-spacing:.04em; }
+  #app{ position:fixed; inset:0; width:100%; height:100dvh; }
+  .hidden{ display:none !important; }
+
+  /* ---------------- Setup screen ---------------- */
+  #setupScreen{
+    position:absolute; inset:0; overflow-y:auto; background:var(--bg);
+    padding: calc(var(--safe-top) + 20px) 18px calc(var(--safe-bottom) + 30px);
+  }
+  #setupScreen h1{ font-size:22px; font-weight:900; margin:0 0 4px; }
+  #setupScreen .sub{ font-size:13px; color:var(--ink-dim); margin:0 0 20px; line-height:1.5; }
+  .field-row{ margin-bottom:16px; }
+  .field-row label{ display:block; font-size:11px; color:var(--ink-dim); margin-bottom:6px; text-transform:uppercase; letter-spacing:.06em; }
+  .field-row input[type=text]{ width:100%; padding:12px 13px; border-radius:12px; background:var(--panel); border:1px solid var(--panel-line); color:var(--ink); font-size:15px; }
+  #uploadGrid{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:4px; }
+  .slot{
+    aspect-ratio:1; border-radius:14px; border:1.5px dashed var(--panel-line); background:var(--panel);
+    display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; cursor:pointer;
+  }
+  .slot.filled{ border-style:solid; border-color:rgba(47,230,198,.5); }
+  .slot .plus{ font-size:26px; color:var(--ink-dim); }
+  .slot img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .slot .rm{
+    position:absolute; top:4px; right:4px; width:22px; height:22px; border-radius:50%;
+    background:rgba(0,0,0,.65); color:#fff; font-size:12px; display:flex; align-items:center; justify-content:center; z-index:2;
+  }
+  .slot input[type=text]{
+    position:absolute; left:0; right:0; bottom:0; z-index:2; background:rgba(0,0,0,.6); color:#fff;
+    border:none; font-size:10px; text-align:center; padding:3px 2px; outline:none;
+  }
+  .slot input[type=file]{ display:none; }
+  .hint{ font-size:12px; color:var(--ink-dim); line-height:1.5; margin-top:10px; }
+  .round-size-control{ display:flex; align-items:center; gap:10px; margin-top:4px; }
+  .round-size-control input[type=range]{ flex:1; accent-color:var(--volt); height:30px; }
+  .round-size-val{ font-size:12px; color:var(--volt); min-width:76px; text-align:right; font-weight:700; }
+  #startFilterBtn{
+    width:100%; margin-top:24px; height:54px; border-radius:27px; border:none;
+    background:var(--volt); color:#03110d; font-size:16px; font-weight:800;
+  }
+  #startFilterBtn:disabled{ opacity:.35; }
+
+  /* ---------------- Filter screen ---------------- */
+  #filterScreen{ position:absolute; inset:0; width:100%; height:100%; background:#000; }
+  #stage{ position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  /* IMPORTANT: do NOT use display:none on the camera video element.
+     iOS Safari / many mobile WebKit builds pause video decoding for
+     display:none elements, which freezes the feed. Keep it "visible"
+     but invisible via opacity + off-interaction, sized off-screen. */
+  #camera{
+    position:fixed; top:0; left:0;
+    width:2px; height:2px; opacity:0; pointer-events:none;
+    -webkit-user-select:none; user-select:none;
+  }
+
+  .topbar{
+    position:absolute; top:0; left:0; right:0; z-index:5;
+    padding: calc(var(--safe-top) + 12px) 12px 10px;
+    display:flex; align-items:center; gap:7px;
+    background:linear-gradient(180deg, rgba(0,0,0,.7), rgba(0,0,0,0));
+  }
+  .cat-badge{
+    flex:1; min-width:0; background:rgba(21,23,27,.72); border:1px solid rgba(255,255,255,.14);
+    border-radius:14px; padding:8px 12px; backdrop-filter:blur(6px); overflow:hidden;
+  }
+  .cat-badge .name{ font-size:13px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .cat-badge .topic{ font-size:10px; color:var(--ink-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .icon-btn{
+    width:38px; height:38px; border-radius:12px; flex-shrink:0;
+    border:1px solid rgba(255,255,255,.14); background:rgba(21,23,27,.72);
+    color:var(--ink); font-size:15px; display:flex; align-items:center; justify-content:center;
+    backdrop-filter: blur(6px);
+  }
+  .icon-btn:active{ background:rgba(255,255,255,.18); }
+  .icon-btn:disabled{ opacity:.35; }
+
+  .bottombar{
+    position:absolute; left:0; right:0; bottom:0; z-index:5;
+    padding: 12px 16px calc(var(--safe-bottom) + 16px);
+    display:flex; align-items:center; justify-content:space-between;
+    background:linear-gradient(0deg, rgba(0,0,0,.78), rgba(0,0,0,0));
+  }
+  .cluster{ display:flex; flex-direction:column; align-items:center; gap:4px; width:60px; }
+  .cluster .label{ font-size:9px; color:var(--ink-dim); max-width:60px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #undoBtn{ width:46px; height:46px; border-radius:50%; font-size:17px; }
+  #recordBtn{
+    width:54px; height:54px; border-radius:50%; border:3px solid #fff; background:var(--hot);
+    display:flex; align-items:center; justify-content:center;
+  }
+  #recordBtn .dot{ width:19px; height:19px; border-radius:5px; background:#fff; }
+  #recordBtn.active .dot{ animation:pulse 1s infinite; }
+  @keyframes pulse{ 50%{ opacity:.35; } }
+  #timer{ font-size:11px; color:var(--hot); min-height:14px; }
+
+  #skipBtn{
+    flex:1; margin:0 14px; height:52px; border-radius:26px; border:none;
+    background:var(--volt); color:#03110d; font-size:15px; font-weight:800;
+    display:flex; align-items:center; justify-content:center; gap:8px;
+  }
+  #skipBtn:active{ transform:scale(0.98); }
+  #skipBtn:disabled{ opacity:.35; }
+
+  #zoomBadge{
+    position:absolute; bottom:calc(var(--safe-bottom) + 96px); left:50%; transform:translateX(-50%);
+    z-index:6; font-size:12px; padding:6px 12px; border-radius:16px;
+    background:rgba(21,23,27,.8); color:var(--volt); border:1px solid rgba(47,230,198,.4);
+    opacity:0; transition:opacity .15s; pointer-events:none;
+  }
+  #zoomBadge.show{ opacity:1; }
+
+  #rankedBadge{
+    position:absolute; top:calc(var(--safe-top) + 58px); right:12px; z-index:5;
+    font-size:11px; padding:7px 12px; border-radius:20px; border:1px solid rgba(47,230,198,.5);
+    background:rgba(21,23,27,.72); color:var(--volt); backdrop-filter:blur(6px);
+  }
+
+  #loadingOverlay{
+    position:absolute; inset:0; z-index:30; background:rgba(4,5,6,.94);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    text-align:center; padding:0 30px;
+  }
+  #loadingOverlay .spinner{
+    width:34px; height:34px; border-radius:50%; border:3px solid var(--panel-line);
+    border-top-color:var(--volt); animation:spin 0.9s linear infinite;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  #loadingOverlay p{ font-size:13px; color:var(--ink-dim); margin:0; line-height:1.6; }
+  #loadingOverlay.hidden{ display:none; }
+
+  #toast{
+    position:absolute; left:50%; bottom:120px; transform:translateX(-50%) translateY(20px);
+    background:rgba(21,23,27,.92); border:1px solid var(--panel-line); color:var(--ink);
+    padding:10px 18px; border-radius:12px; font-size:13px; opacity:0; pointer-events:none;
+    transition:opacity .25s, transform .25s; z-index:8;
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+  ::-webkit-scrollbar{ width:0; height:0; }
+</style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ SETUP SCREEN ============ -->
+  <div id="setupScreen">
+    <h1>Build your filter set</h1>
+    <p class="sub">Name a category and topic, add up to 10 images, then choose how many of them get used per round. Your camera opens next, MediaPipe finds your face, and a randomly-picked image from the round shows up on it — tap the side slots to rank them.</p>
+
+    <div class="field-row">
+      <label>Category name</label>
+      <input type="text" id="catName" placeholder="e.g. My Squad, Cricket Legends...">
+    </div>
+    <div class="field-row">
+      <label>Topic / description (optional)</label>
+      <input type="text" id="catTopic" placeholder="e.g. Who's your teacher energy today?">
+    </div>
+
+    <div class="field-row">
+      <label>Images (tap a slot to upload, tap the text to label it)</label>
+      <div id="uploadGrid"></div>
+      <p class="hint">Add at least 2. Each slot's small caption becomes the character's name shown on screen.</p>
+    </div>
+
+    <div class="field-row">
+      <label>How many to use this round?</label>
+      <div class="round-size-control">
+        <input type="range" id="roundSizeSlider" min="2" max="2" value="2" step="1">
+        <span class="round-size-val mono" id="roundSizeVal">2 of 2</span>
+      </div>
+      <p class="hint">Upload 10 but only want to play with 5? Set it here — every round randomly draws a fresh subset of this size, and you also get that many rank slots.</p>
+    </div>
+
+    <button id="startFilterBtn" disabled>Start Filter →</button>
+  </div>
+
+  <!-- ============ FILTER SCREEN ============ -->
+  <div id="filterScreen" class="hidden">
+    <video id="camera" playsinline webkit-playsinline autoplay muted></video>
+    <canvas id="stage"></canvas>
+    <div id="toast" class="mono"></div>
+    <div id="zoomBadge" class="mono">1.0×</div>
+
+    <div id="loadingOverlay">
+      <div class="spinner"></div>
+      <p id="loadingText">Loading face detection model…</p>
+    </div>
+
+    <div class="topbar">
+      <button class="icon-btn" id="backBtn" title="Back to setup">←</button>
+      <div class="cat-badge">
+        <div class="name" id="badgeName">—</div>
+        <div class="topic" id="badgeTopic"></div>
+      </div>
+      <button class="icon-btn" id="newRoundBtn" title="New round (fresh random subset)">🔁</button>
+      <button class="icon-btn" id="flipCam" title="Switch camera">⟲</button>
+      <button class="icon-btn" id="downloadBtn" title="Save last recording" disabled>⬇</button>
+    </div>
+
+    <div id="rankedBadge" class="mono">0/0 RANKED</div>
+
+    <div class="bottombar">
+      <div class="cluster">
+        <button class="icon-btn" id="undoBtn" title="Undo last placement">↺</button>
+        <div class="label">UNDO</div>
+      </div>
+
+      <button id="skipBtn">⏭ Skip this one</button>
+
+      <div class="cluster">
+        <button id="recordBtn" title="Record"><div class="dot"></div></button>
+        <div class="label mono" id="timer">00:00</div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script type="module">
+(async function(){
+  "use strict";
+
+  /* ---------------------------------------------------------
+     0. State
+  --------------------------------------------------------- */
+  let catName = "";
+  let catTopic = "";
+  let items = [];        // full uploaded pool: {label, img(dataURL)}
+  let roundSize = 2;      // how many of `items` are used per round
+
+  const MAX_SLOTS = 10;
+  const slotsData = new Array(MAX_SLOTS).fill(null); // {img,label} or null
+
+  /* ---------------------------------------------------------
+     1. Setup screen DOM
+  --------------------------------------------------------- */
+  const setupScreen = document.getElementById('setupScreen');
+  const filterScreen = document.getElementById('filterScreen');
+  const catNameInput = document.getElementById('catName');
+  const catTopicInput = document.getElementById('catTopic');
+  const uploadGrid = document.getElementById('uploadGrid');
+  const startFilterBtn = document.getElementById('startFilterBtn');
+  const roundSizeSlider = document.getElementById('roundSizeSlider');
+  const roundSizeVal = document.getElementById('roundSizeVal');
+
+  function buildSlots(){
+    uploadGrid.innerHTML = '';
+    for(let i=0;i<MAX_SLOTS;i++){
+      const slot = document.createElement('div');
+      slot.className = 'slot';
+      slot.dataset.idx = i;
+      uploadGrid.appendChild(slot);
+      renderSlot(i);
+      slot.addEventListener('click', (e)=>{
+        if(e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+        if(e.target.classList.contains('rm')) return;
+        if(!slotsData[i]) slot.querySelector('input[type=file]').click();
+      });
+    }
+  }
+
+  function renderSlot(i){
+    const slot = uploadGrid.children[i];
+    const data = slotsData[i];
+    slot.innerHTML = '';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.addEventListener('change', (e)=>{
+      const f = e.target.files[0];
+      if(!f) return;
+      const reader = new FileReader();
+      reader.onload = ()=>{
+        slotsData[i] = { img: reader.result, label: data ? data.label : `Item ${i+1}` };
+        renderSlot(i);
+        refreshStartState();
+      };
+      reader.readAsDataURL(f);
+    });
+    slot.appendChild(fileInput);
+
+    if(!data){
+      slot.classList.remove('filled');
+      const plus = document.createElement('div');
+      plus.className = 'plus';
+      plus.textContent = '+';
+      slot.appendChild(plus);
+      return;
+    }
+
+    slot.classList.add('filled');
+    const img = document.createElement('img');
+    img.src = data.img;
+    slot.appendChild(img);
+
+    const rm = document.createElement('div');
+    rm.className = 'rm';
+    rm.textContent = '✕';
+    rm.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      slotsData[i] = null;
+      renderSlot(i);
+      refreshStartState();
+    });
+    slot.appendChild(rm);
+
+    const label = document.createElement('input');
+    label.type = 'text';
+    label.value = data.label;
+    label.maxLength = 18;
+    label.addEventListener('click', (e)=> e.stopPropagation());
+    label.addEventListener('input', ()=>{ data.label = label.value || `Item ${i+1}`; });
+    slot.appendChild(label);
+  }
+
+  function refreshStartState(){
+    const filled = slotsData.filter(Boolean).length;
+    startFilterBtn.disabled = filled < 2;
+
+    const max = Math.max(2, filled);
+    roundSizeSlider.max = String(max);
+    if(filled < 2){
+      roundSizeSlider.value = '2';
+    } else if(parseInt(roundSizeSlider.value,10) > max){
+      roundSizeSlider.value = String(max);
+    } else if(parseInt(roundSizeSlider.value,10) < 2){
+      roundSizeSlider.value = '2';
+    }
+    roundSizeVal.textContent = `${roundSizeSlider.value} of ${filled}`;
+  }
+
+  roundSizeSlider.addEventListener('input', ()=>{
+    const filled = slotsData.filter(Boolean).length;
+    roundSizeVal.textContent = `${roundSizeSlider.value} of ${filled}`;
+  });
+
+  buildSlots();
+  refreshStartState();
+
+  startFilterBtn.addEventListener('click', ()=>{
+    catName = catNameInput.value.trim() || 'My Filter Set';
+    catTopic = catTopicInput.value.trim();
+    items = slotsData.filter(Boolean).map(d => ({ label: d.label, img: d.img }));
+    roundSize = Math.max(2, Math.min(items.length, parseInt(roundSizeSlider.value,10) || items.length));
+    document.getElementById('badgeName').textContent = catName;
+    setupScreen.classList.add('hidden');
+    filterScreen.classList.remove('hidden');
+    enterFilterScreen();
+  });
+
+  /* ---------------------------------------------------------
+     2. Filter screen DOM refs
+  --------------------------------------------------------- */
+  const video = document.getElementById('camera');
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const backBtn = document.getElementById('backBtn');
+  const flipCamBtn = document.getElementById('flipCam');
+  const downloadBtn = document.getElementById('downloadBtn');
+  const newRoundBtn = document.getElementById('newRoundBtn');
+  const skipBtn = document.getElementById('skipBtn');
+  const undoBtn = document.getElementById('undoBtn');
+  const recordBtn = document.getElementById('recordBtn');
+  const timerEl = document.getElementById('timer');
+  const rankedBadge = document.getElementById('rankedBadge');
+  const badgeTopic = document.getElementById('badgeTopic');
+  const toast = document.getElementById('toast');
+  const zoomBadge = document.getElementById('zoomBadge');
+  const loadingOverlay = document.getElementById('loadingOverlay');
+  const loadingText = document.getElementById('loadingText');
+
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=> toast.classList.remove('show'), 1600);
+  }
+
+  backBtn.addEventListener('click', ()=>{
+    stopEverything();
+    filterScreen.classList.add('hidden');
+    setupScreen.classList.remove('hidden');
+  });
+
+  /* ---------------------------------------------------------
+     3. Camera — Instagram/Reels-style: portrait-first constraints,
+     highest reasonable resolution, front camera by default, plus
+     pinch-to-zoom and smooth flip.
+  --------------------------------------------------------- */
+  let currentFacing = 'user';
+  let camStream = null;
+  let zoomCap = null; // {min,max,step} if the active track supports optical/digital zoom
+  let currentZoom = 1;
+
+  function buildConstraints(facing){
+    // Portrait-oriented ideal frame, like a reel/story camera.
+    // Browsers auto-swap width/height to match physical sensor orientation,
+    // so we just ask for a tall aspect ratio and let cover-fit handle the rest.
+    return {
+      video: {
+        facingMode: { ideal: facing },
+        width: { ideal: 1080 },
+        height: { ideal: 1920 },
+        aspectRatio: { ideal: 9/16 },
+        frameRate: { ideal: 30, max: 30 }
+      },
+      audio: true
+    };
+  }
+
+  async function startCamera(facing){
+    if(!window.isSecureContext){
+      loadingText.innerHTML = 'Camera needs a secure connection.<br><br>Open this page over <b>HTTPS</b> or from <b>localhost</b> — it won\'t work from a plain file:// path or a bare IP address. Host it (e.g. GitHub Pages, Netlify, or a local dev server) and open it that way.';
+      return false;
+    }
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      loadingText.textContent = 'This browser doesn\'t support camera access (getUserMedia unavailable).';
+      return false;
+    }
+    if(camStream) camStream.getTracks().forEach(t=>t.stop());
+    try{
+      camStream = await navigator.mediaDevices.getUserMedia(buildConstraints(facing));
+    }catch(err){
+      try{
+        // Fallback: relax constraints (some Android devices reject aspectRatio+facingMode combos)
+        camStream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode: facing }, audio:true });
+      }catch(err2){
+        try{
+          camStream = await navigator.mediaDevices.getUserMedia({ video:true, audio:true });
+        }catch(err3){
+          loadingText.textContent = 'Camera access failed: ' + err3.message + '. Check that you allowed camera/mic permission for this site.';
+          return false;
+        }
+      }
+    }
+    video.srcObject = camStream;
+    await video.play().catch(()=>{});
+    setupZoom();
+    // If the OS/browser interrupts the camera (e.g. app backgrounded, call comes in),
+    // try to recover instead of leaving a frozen frame.
+    const track = camStream.getVideoTracks()[0];
+    if(track){
+      track.onended = ()=>{ if(looping) startCamera(currentFacing); };
+    }
+    return true;
+  }
+
+  flipCamBtn.addEventListener('click', ()=>{
+    currentFacing = currentFacing === 'user' ? 'environment' : 'user';
+    startCamera(currentFacing);
+  });
+
+  /* ---- Pinch-to-zoom, like the native Instagram camera ---- */
+  function setupZoom(){
+    zoomCap = null;
+    currentZoom = 1;
+    const track = camStream && camStream.getVideoTracks()[0];
+    if(!track) return;
+    const caps = track.getCapabilities ? track.getCapabilities() : null;
+    if(caps && caps.zoom){
+      zoomCap = caps.zoom;
+      const settings = track.getSettings ? track.getSettings() : {};
+      currentZoom = settings.zoom || zoomCap.min || 1;
+    }
+  }
+
+  async function applyZoom(z){
+    const track = camStream && camStream.getVideoTracks()[0];
+    if(!track || !zoomCap) return;
+    const clamped = Math.min(zoomCap.max, Math.max(zoomCap.min, z));
+    try{
+      await track.applyConstraints({ advanced:[{ zoom: clamped }] });
+      currentZoom = clamped;
+      zoomBadge.textContent = clamped.toFixed(1) + '×';
+      zoomBadge.classList.add('show');
+      clearTimeout(applyZoom._t);
+      applyZoom._t = setTimeout(()=> zoomBadge.classList.remove('show'), 900);
+    }catch(e){ /* device doesn't actually support live zoom updates */ }
+  }
+
+  let pinchStartDist = null;
+  let pinchStartZoom = 1;
+  function touchDist(t0,t1){
+    const dx = t0.clientX - t1.clientX, dy = t0.clientY - t1.clientY;
+    return Math.hypot(dx,dy);
+  }
+  canvas.addEventListener('touchstart', (e)=>{
+    if(e.touches.length === 2 && zoomCap){
+      pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+      pinchStartZoom = currentZoom;
+    }
+  }, { passive:true });
+  canvas.addEventListener('touchmove', (e)=>{
+    if(e.touches.length === 2 && pinchStartDist && zoomCap){
+      const d = touchDist(e.touches[0], e.touches[1]);
+      const ratio = d / pinchStartDist;
+      const range = zoomCap.max - zoomCap.min;
+      const targetZoom = pinchStartZoom * ratio;
+      applyZoom(Math.min(zoomCap.max, Math.max(zoomCap.min, targetZoom)));
+    }
+  }, { passive:true });
+  canvas.addEventListener('touchend', (e)=>{
+    if(e.touches.length < 2) pinchStartDist = null;
+  }, { passive:true });
+
+  /* ---------------------------------------------------------
+     4. Canvas sizing
+  --------------------------------------------------------- */
+  let dpr = 1;
+  function resizeCanvas(){
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const w = window.innerWidth, h = window.innerHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+  }
+  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('orientationchange', ()=> setTimeout(resizeCanvas, 250));
+  resizeCanvas();
+
+  // Keep rendering fresh when the tab/app regains focus (mobile browsers
+  // sometimes stall the video element after backgrounding).
+  document.addEventListener('visibilitychange', ()=>{
+    if(!document.hidden && looping){
+      video.play().catch(()=>{});
+    }
+  });
+
+  /* ---------------------------------------------------------
+     5. Image cache
+  --------------------------------------------------------- */
+  const imgCache = {};
+  function getImg(src){
+    if(!src) return null;
+    if(imgCache[src]) return imgCache[src];
+    const im = new Image();
+    im.src = src;
+    imgCache[src] = im;
+    return im;
+  }
+
+  /* ---------------------------------------------------------
+     6. Round / ranking state (deck-based, like blind-ranking)
+  --------------------------------------------------------- */
+  let RANK_COUNT = 0;
+  let deck = [];          // items waiting to be shown this round
+  let ranks = [];          // slot -> item or null
+  let history = [];        // {rankIndex, item} for undo
+  let currentItem = null;  // item currently shown as the face filter
+  let poseTime = 0;        // for pop animation
+
+  function shuffled(arr){
+    const a = [...arr];
+    for(let i=a.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [a[i],a[j]] = [a[j],a[i]];
+    }
+    return a;
+  }
+
+  function updateRankedBadge(){
+    const ranked = ranks.filter(Boolean).length;
+    rankedBadge.textContent = `${ranked}/${RANK_COUNT} RANKED`;
+  }
+
+  function startRound(){
+    const selected = shuffled(items).slice(0, roundSize);
+    selected.forEach(it => getImg(it.img)); // preload
+    deck = shuffled(selected);
+    RANK_COUNT = deck.length;
+    ranks = new Array(RANK_COUNT).fill(null);
+    history = [];
+    currentItem = deck.length ? deck.shift() : null;
+    poseTime = performance.now();
+    badgeTopic.textContent = catTopic ? `${catTopic} · ${roundSize} of ${items.length} this round` : `${roundSize} of ${items.length} this round`;
+    updateRankedBadge();
+    skipBtn.disabled = !currentItem;
+  }
+
+  function assign(rankIndex){
+    if(!currentItem) return;
+    if(rankIndex < 0 || rankIndex >= ranks.length) return;
+    if(ranks[rankIndex]) return; // already filled
+    ranks[rankIndex] = currentItem;
+    history.push({ rankIndex, item: currentItem });
+    currentItem = deck.length ? deck.shift() : null;
+    poseTime = performance.now();
+    updateRankedBadge();
+    skipBtn.disabled = !currentItem;
+    if(!currentItem) showToast('All ranked! 🎉 Tap 🔁 for a new round');
+  }
+
+  function skip(){
+    if(!currentItem) return;
+    deck.push(currentItem);
+    currentItem = deck.shift();
+    poseTime = performance.now();
+  }
+
+  function undo(){
+    if(history.length === 0) return;
+    const last = history.pop();
+    ranks[last.rankIndex] = null;
+    if(currentItem) deck.unshift(currentItem);
+    currentItem = last.item;
+    poseTime = performance.now();
+    updateRankedBadge();
+    skipBtn.disabled = !currentItem;
+  }
+
+  newRoundBtn.addEventListener('click', ()=>{ startRound(); showToast('New round shuffled'); });
+  skipBtn.addEventListener('click', skip);
+  undoBtn.addEventListener('click', undo);
+
+  /* ---------------------------------------------------------
+     7. Drawing helpers (camera cover-fit, mirrored)
+  --------------------------------------------------------- */
+  function roundRect(c,x,y,w,h,r){
+    c.beginPath();
+    c.moveTo(x+r,y);
+    c.arcTo(x+w,y,x+w,y+h,r);
+    c.arcTo(x+w,y+h,x,y+h,r);
+    c.arcTo(x,y+h,x,y,r);
+    c.arcTo(x,y,x+w,y,r);
+    c.closePath();
+  }
+
+  // Source-crop mapping used to draw the video "cover" style, so
+  // face-detection coords (raw video pixel space) map to canvas space.
+  function getCoverMapping(){
+    const cw = canvas.width, ch = canvas.height;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if(!vw || !vh) return null;
+    const canvasAR = cw/ch, videoAR = vw/vh;
+    let sx,sy,sw,sh;
+    if(videoAR > canvasAR){ sh=vh; sw=vh*canvasAR; sx=(vw-sw)/2; sy=0; }
+    else { sw=vw; sh=vw/canvasAR; sx=0; sy=(vh-sh)/2; }
+    return { cw, ch, vw, vh, sx, sy, sw, sh };
+  }
+
+  function videoPtToCanvas(map, vx, vy){
+    return {
+      x: (vx - map.sx) * (map.cw / map.sw),
+      y: (vy - map.sy) * (map.ch / map.sh)
+    };
+  }
+
+  function drawCameraFrame(map){
+    const cw = canvas.width, ch = canvas.height;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0,0,cw,ch);
+    if(!map) return;
+    ctx.save();
+    if(currentFacing === 'user'){ ctx.translate(cw,0); ctx.scale(-1,1); }
+    ctx.drawImage(video, map.sx, map.sy, map.sw, map.sh, 0,0,cw,ch);
+    ctx.restore();
+  }
+
+  function drawImageCover(c, im, x,y,w,h){
+    const iw=im.naturalWidth, ih=im.naturalHeight;
+    const ar = iw/ih, tar = w/h;
+    let sx,sy,sw,sh;
+    if(ar>tar){ sh=ih; sw=ih*tar; sx=(iw-sw)/2; sy=0; } else { sw=iw; sh=iw/tar; sx=0; sy=(ih-sh)/2; }
+    c.drawImage(im, sx,sy,sw,sh, x,y,w,h);
+  }
+
+  function easeOutBack(t){
+    const c1=1.70158, c3=c1+1;
+    return 1 + c3*Math.pow(t-1,3) + c1*Math.pow(t-1,2);
+  }
+
+  /* ---- layout geometry: right-side rank strip + top-left "up next" chip ---- */
+  function layout(){
+    const cw = canvas.width, ch = canvas.height;
+    const scale = ch/1280;
+    const topPad = 150*scale, bottomPad = 170*scale;
+    const marginRight = 14*scale;
+    const gap = 8*scale;
+    const n = Math.max(RANK_COUNT,1);
+    const availH = ch - topPad - bottomPad;
+    const slotH = Math.min(70*scale, (availH - (n-1)*gap) / n);
+    const slotW = slotH;
+    const totalH = n*slotH + (n-1)*gap;
+    const stripStartY = topPad + (availH-totalH)/2;
+    const slotX = cw - marginRight - slotW;
+
+    const slots = [];
+    for(let i=0;i<n;i++){
+      slots.push({ rank:i, x:slotX, y: stripStartY + i*(slotH+gap), w:slotW, h:slotH });
+    }
+
+    const chipW = Math.min(118*scale, cw - slotW - marginRight*3);
+    const chipH = chipW;
+    const chipX = marginRight*1.2;
+    const chipY = topPad;
+
+    return { cw, ch, scale, slots, chip:{x:chipX,y:chipY,w:chipW,h:chipH} };
+  }
+
+  function drawSlots(L){
+    const { scale } = L;
+    L.slots.forEach(s=>{
+      const item = ranks[s.rank];
+      ctx.save();
+      roundRect(ctx, s.x, s.y, s.w, s.h, 12*scale);
+      ctx.fillStyle = item ? 'rgba(21,23,27,0.92)' : 'rgba(21,23,27,0.55)';
+      ctx.fill();
+      ctx.lineWidth = 2*scale;
+      ctx.strokeStyle = item ? 'rgba(47,230,198,0.9)' : 'rgba(255,255,255,0.25)';
+      ctx.stroke();
+
+      if(item){
+        const pad = 4*scale;
+        ctx.save();
+        roundRect(ctx, s.x+pad, s.y+pad, s.w-pad*2, s.h-pad*2, 9*scale);
+        ctx.clip();
+        const im = getImg(item.img);
+        if(im && im.complete && im.naturalWidth){
+          drawImageCover(ctx, im, s.x+pad, s.y+pad, s.w-pad*2, s.h-pad*2);
+        } else {
+          ctx.fillStyle = '#22252b';
+          ctx.fillRect(s.x+pad, s.y+pad, s.w-pad*2, s.h-pad*2);
+        }
+        ctx.restore();
+      }
+
+      const badgeR = 11*scale;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, badgeR, 0, Math.PI*2);
+      ctx.fillStyle = '#0b0c0e';
+      ctx.fill();
+      ctx.lineWidth = 1.4*scale;
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = `900 ${11*scale}px "Arial Black", Arial, sans-serif`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(String(s.rank+1), s.x, s.y+1*scale);
+
+      ctx.restore();
+    });
+  }
+
+  function drawUpNextChip(L, now){
+    const { chip, scale } = L;
+    const t = Math.min(1, (now - poseTime) / 320);
+    const pop = easeOutBack(t);
+
+    ctx.save();
+    ctx.translate(chip.x + chip.w/2, chip.y + chip.h/2);
+    ctx.scale(Math.max(0.05,pop), Math.max(0.05,pop));
+    ctx.translate(-(chip.x + chip.w/2), -(chip.y + chip.h/2));
+
+    roundRect(ctx, chip.x, chip.y, chip.w, chip.h, 16*scale);
+    ctx.fillStyle = 'rgba(15,16,19,0.85)';
+    ctx.fill();
+    const grad = ctx.createLinearGradient(chip.x,chip.y,chip.x+chip.w,chip.y+chip.h);
+    grad.addColorStop(0,'#ff3366'); grad.addColorStop(1,'#2fe6c6');
+    ctx.lineWidth = 3*scale;
+    ctx.strokeStyle = grad;
+    ctx.stroke();
+
+    if(currentItem){
+      const pad = 8*scale;
+      const imgH = chip.h*0.68;
+      ctx.save();
+      roundRect(ctx, chip.x+pad, chip.y+pad, chip.w-pad*2, imgH, 12*scale);
+      ctx.clip();
+      const im = getImg(currentItem.img);
+      if(im && im.complete && im.naturalWidth){
+        drawImageCover(ctx, im, chip.x+pad, chip.y+pad, chip.w-pad*2, imgH);
+      } else {
+        ctx.fillStyle = '#1d2026';
+        ctx.fillRect(chip.x+pad, chip.y+pad, chip.w-pad*2, imgH);
+      }
+      ctx.restore();
+
+      ctx.fillStyle = '#f3f2ee';
+      ctx.font = `800 ${12*scale}px sans-serif`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      let label = currentItem.label;
+      const maxW = chip.w - pad*2;
+      while(ctx.measureText(label).width > maxW && label.length>3) label = label.slice(0,-2);
+      ctx.fillText(label, chip.x+chip.w/2, chip.y + imgH + pad + (chip.h-imgH-pad*2)/2);
+    } else {
+      ctx.fillStyle = 'rgba(243,242,238,0.9)';
+      ctx.font = `800 ${13*scale}px sans-serif`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText('🎉 Done!', chip.x+chip.w/2, chip.y+chip.h/2);
+    }
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = `700 ${10*scale}px sans-serif`;
+    ctx.fillStyle = 'rgba(243,242,238,0.5)';
+    ctx.textAlign = 'left';
+    ctx.fillText('UP NEXT — TAP A SLOT →', chip.x, chip.y - 8*scale);
+    ctx.restore();
+  }
+
+  // Draw currentItem positioned/scaled over the detected face bbox
+  // (bbox in raw video pixel coords), inside the same mirror transform
+  // as the camera frame so it tracks the mirrored view naturally.
+  function drawCharacterOnFace(map, bbox, now){
+    const cw = canvas.width;
+    const scaleUi = canvas.height/1280;
+    if(!currentItem) return;
+    const im = getImg(currentItem.img);
+
+    const p1 = videoPtToCanvas(map, bbox.originX, bbox.originY);
+    const p2 = videoPtToCanvas(map, bbox.originX+bbox.width, bbox.originY+bbox.height);
+    const bx = Math.min(p1.x,p2.x), by = Math.min(p1.y,p2.y);
+    const bw = Math.abs(p2.x-p1.x), bh = Math.abs(p2.y-p1.y);
+
+    const padX = bw*0.35, padTop = bh*0.55, padBottom = bh*0.25;
+    const dx = bx - padX, dy = by - padTop;
+    const dw = bw + padX*2, dh = bh + padTop + padBottom;
+
+    const t = Math.min(1, (now-poseTime)/300);
+    const pop = easeOutBack(t);
+
+    ctx.save();
+    if(currentFacing === 'user'){ ctx.translate(cw,0); ctx.scale(-1,1); }
+
+    const cx = dx+dw/2, cy = dy+dh/2;
+    ctx.translate(cx,cy);
+    ctx.scale(Math.max(0.05,pop), Math.max(0.05,pop));
+    ctx.translate(-cx,-cy);
+
+    ctx.save();
+    roundRect(ctx, dx, dy, dw, dh, 18*scaleUi);
+    ctx.clip();
+    if(im && im.complete && im.naturalWidth){
+      drawImageCover(ctx, im, dx, dy, dw, dh);
+    } else {
+      ctx.fillStyle = '#1d2026';
+      ctx.fillRect(dx,dy,dw,dh);
+    }
+    ctx.restore();
+
+    const grad = ctx.createLinearGradient(dx,dy,dx+dw,dy+dh);
+    grad.addColorStop(0,'#ff3366'); grad.addColorStop(1,'#2fe6c6');
+    ctx.lineWidth = 3*scaleUi;
+    ctx.strokeStyle = grad;
+    roundRect(ctx, dx, dy, dw, dh, 18*scaleUi);
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cx, dy+dh+16*scaleUi);
+    if(currentFacing === 'user') ctx.scale(-1,1);
+    const label = currentItem.label;
+    ctx.font = `900 ${13*scaleUi}px "Arial Black", Arial, sans-serif`;
+    const tw = ctx.measureText(label).width;
+    roundRect(ctx, -tw/2-12*scaleUi, -11*scaleUi, tw+24*scaleUi, 22*scaleUi, 11*scaleUi);
+    ctx.fillStyle = 'rgba(8,9,11,0.82)';
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(label, 0, 1*scaleUi);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawNoFaceHint(L){
+    const cw = canvas.width;
+    const scaleUi = L.scale;
+    ctx.save();
+    ctx.font = `700 ${14*scaleUi}px sans-serif`;
+    ctx.fillStyle = 'rgba(243,242,238,0.55)';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText('Looking for a face…', cw/2, canvas.height*0.55);
+    ctx.restore();
+  }
+
+  /* ---------------------------------------------------------
+     8. Tap handling — tap a rank slot to place the current item
+  --------------------------------------------------------- */
+  canvas.addEventListener('pointerdown', (e)=>{
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * dpr;
+    const y = (e.clientY - rect.top) * dpr;
+    const L = layout();
+    for(const s of L.slots){
+      if(x>=s.x && x<=s.x+s.w && y>=s.y && y<=s.y+s.h){
+        assign(s.rank);
+        break;
+      }
+    }
+  });
+
+  /* ---------------------------------------------------------
+     9. MediaPipe face detection
+  --------------------------------------------------------- */
+  let faceDetector = null;
+  let lastVideoTime = -1;
+  let lastBBox = null;
+
+  async function initFaceDetector(){
+    loadingText.textContent = 'Loading face detection model…';
+    const { FaceDetector, FilesetResolver } = await import(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs"
+    );
+    const filesetResolver = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    );
+    faceDetector = await FaceDetector.createFromOptions(filesetResolver, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO"
+    });
+  }
+
+  function detectFace(now){
+    if(!faceDetector || video.readyState < 2) return lastBBox;
+    if(video.currentTime === lastVideoTime) return lastBBox;
+    lastVideoTime = video.currentTime;
+    try{
+      const result = faceDetector.detectForVideo(video, now);
+      lastBBox = (result.detections && result.detections.length) ? result.detections[0].boundingBox : null;
+    }catch(e){ /* ignore transient detection errors */ }
+    return lastBBox;
+  }
+
+  /* ---------------------------------------------------------
+     10. Main loop
+  --------------------------------------------------------- */
+  let looping = false;
+  function loop(now){
+    if(!looping) return;
+    const map = getCoverMapping();
+    drawCameraFrame(map);
+    const L = layout();
+    const bbox = map ? detectFace(now) : null;
+    if(bbox && map && currentItem){
+      drawCharacterOnFace(map, bbox, now);
+    } else if(map && currentItem){
+      drawNoFaceHint(L);
+    }
+    drawSlots(L);
+    drawUpNextChip(L, now);
+    requestAnimationFrame(loop);
+  }
+
+  /* ---------------------------------------------------------
+     11. Recording (canvas stream + mic audio)
+  --------------------------------------------------------- */
+  let mediaRecorder = null;
+  let recordedChunks = [];
+  let recording = false;
+  let recTimerInt = null;
+  let recSeconds = 0;
+  let lastBlobUrl = null;
+
+  function pickMimeType(){
+    const candidates = ['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
+    for(const c of candidates){
+      if(window.MediaRecorder && MediaRecorder.isTypeSupported(c)) return c;
+    }
+    return '';
+  }
+  function updateTimerDisplay(){
+    const m = String(Math.floor(recSeconds/60)).padStart(2,'0');
+    const s = String(recSeconds%60).padStart(2,'0');
+    timerEl.textContent = `${m}:${s}`;
+  }
+
+  recordBtn.addEventListener('click', ()=>{ recording ? stopRecording() : startRecording(); });
+
+  function startRecording(){
+    const canvasStream = canvas.captureStream(30);
+    const audioTracks = camStream ? camStream.getAudioTracks() : [];
+    const combined = new MediaStream([...canvasStream.getVideoTracks(), ...audioTracks]);
+    const mimeType = pickMimeType();
+    try{
+      mediaRecorder = new MediaRecorder(combined, mimeType ? {mimeType} : undefined);
+    }catch(e){
+      showToast("Recording isn't supported in this browser.");
+      return;
+    }
+    recordedChunks = [];
+    mediaRecorder.ondataavailable = (e)=>{ if(e.data && e.data.size>0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = ()=>{
+      const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
+      if(lastBlobUrl) URL.revokeObjectURL(lastBlobUrl);
+      lastBlobUrl = URL.createObjectURL(blob);
+      downloadBtn.disabled = false;
+      triggerDownload(lastBlobUrl);
+    };
+    mediaRecorder.start();
+    recording = true;
+    recSeconds = 0;
+    updateTimerDisplay();
+    recTimerInt = setInterval(()=>{ recSeconds++; updateTimerDisplay(); }, 1000);
+    recordBtn.classList.add('active');
+  }
+  function stopRecording(){
+    if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    recording = false;
+    recordBtn.classList.remove('active');
+    clearInterval(recTimerInt);
+  }
+  function triggerDownload(url){
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().replace(/[:.]/g,'-');
+    a.href = url;
+    a.download = `face-filter-${catName.replace(/\s+/g,'_')}-${stamp}.webm`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  downloadBtn.addEventListener('click', ()=>{ if(lastBlobUrl) triggerDownload(lastBlobUrl); });
+
+  /* ---------------------------------------------------------
+     12. Enter / leave the filter screen
+  --------------------------------------------------------- */
+  async function enterFilterScreen(){
+    loadingOverlay.classList.remove('hidden');
+    resizeCanvas();
+    startRound();
+
+    const camOk = await startCamera(currentFacing);
+    if(!camOk) return; // loadingText already shows the reason, overlay stays up
+
+    try{
+      await initFaceDetector();
+    }catch(e){
+      loadingText.textContent = 'Could not load the face detection model (check your internet connection): ' + e.message;
+      return;
+    }
+
+    loadingOverlay.classList.add('hidden');
+    looping = true;
+    requestAnimationFrame(loop);
+  }
+
+  function stopEverything(){
+    looping = false;
+    stopRecording();
+    if(camStream) camStream.getTracks().forEach(t=>t.stop());
+    camStream = null;
+  }
+
+})();
+</script>
+</body>
+</html>
